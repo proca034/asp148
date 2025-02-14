@@ -14,7 +14,7 @@ def base_extract():
             if i % 100 == 0:
                 print(f'{i}/{file_count} files processed')
             for sub in webvtt.read(os.path.join(base_path, subtitle_file)):
-                for word in normaliser.normalize_text(sub.text).split(" "):
+                for word in normaliser.normalize_text(sub.text, lower=True, stop_words=True, lemmetize=True).split(" "):
                     subtitle_count[word] = subtitle_count.get(word, 0) + 1
 
         with open(os.path.join(os.getcwd(), "data", "subtitle_count.csv"), mode="w", newline="") as file:
@@ -44,7 +44,7 @@ def get_limited_vocab(n=1000):
             print(f'{i}/{len(os.listdir(subtitle_path))} files processed')
 
         for sub in webvtt.read(os.path.join(subtitle_path, file)):
-            subtitle = normaliser.normalize_text(sub.text)
+            subtitle = normaliser.normalize_text(sub.text, lower=True, stop_words=True, lemmetize=True)
             if all([word in words for word in subtitle.split(" ")]):
                 valid_sentences.append([file, subtitle])
 

@@ -11,39 +11,48 @@ from nltk import pos_tag
 from nltk.corpus import wordnet
 from nltk.stem import WordNetLemmatizer
 
+import os, random, webvtt
+
 class TextNormaliser:
     def __init__(self):
         self.nlp = spacy.load("en_core_web_sm")
         self.lemmatizer = WordNetLemmatizer()
         self.punctuation_table = str.maketrans('', '', string.punctuation)
-        self.stop_words = set(stopwords.words('english')) - {'is', 'are', 'was', 'were', 'be', 'being', 'been', 'am'}
+        self.stop_words = set(stopwords.words('english'))# - {'is', 'are', 'was', 'were', 'be', 'being', 'been', 'am'}
 
     def get_wordnet_pos(self, word):
         # POS tagging with nltk
         tag = pos_tag([word])[0][1][0].upper()
         tag_dict = {"J": wordnet.ADJ, "N": wordnet.NOUN, "V": wordnet.VERB, "R": wordnet.ADV}
         return tag_dict.get(tag, wordnet.NOUN)
+    
+    def lowercase(self, text):
+        return text.lower()
 
-    def normalize_text(self, text):
+    def remove_stop_words(self, text):
+        return " ".join([w for w in text.split(" ") if not w.lower() in self.stop_words])
+    
+    def lemmetize(self, text):
+        return self.lemmatizer.lemmatize(text)
+    
+    def remove_contractions(self, text):
+        return contractions.fix(text)
+
+    def normalize_text(self, text, lower=False, stop_words=False, lemmetize=False):
         '''
             Normalises text inputs
         '''
-        normalized_sentences = []
+        text = self.remove_contractions(text) # remove contractions
 
-        text = re.sub(' +', ' ', text)
-        text = unidecode.unidecode(text)
-        text = text.lower()
-        text = contractions.fix(text)
+        text = text.translate(self.punctuation_table) # drops punctuation
+        text = re.sub(r'\b\d+\b', lambda match: num2words(int(match.group())), text) # converts numbers to words
+        text = text.strip() # strips leading whitespace
 
-        for sentence in sent_tokenize(text):
-            sentence = sentence.translate(self.punctuation_table) # Removes punctuation
-            sentence = re.sub(r'\b\d+\b', lambda match: num2words(int(match.group())), sentence) # Converts standalone numbers to words, skipping years and special cases
-            sentence = sentence.strip() # Removes leading and trailing whitespace
+        if lower:
+            text = self.lowercase(text)
+        if lemmetize:
+            text = self.lemmetize(text)
+        if stop_words:
+            text = self.remove_stop_words(text)           
 
-            words = word_tokenize(sentence)
-
-            filtered = [self.lemmatizer.lemmatize(word) for word in words] # Lemmatizes words
-            processed_sentence = ' '.join(filtered)
-            normalized_sentences.append(processed_sentence)
-
-        return " ".join(normalized_sentences)
+        return text
