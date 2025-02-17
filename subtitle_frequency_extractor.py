@@ -1,6 +1,7 @@
 import webvtt
 import os, csv, string
 from preprocessing.language_normaliser import TextNormaliser
+from preprocessing.subtitleTokenizer import Tokenizer
 
 def base_extract():
     try:
@@ -61,3 +62,63 @@ def get_limited_vocab(n=1000):
     with open(os.path.join(os.getcwd(), "data", "limited_vocab_subtitles.txt"), mode="w", newline="") as subtitle_file:
         writer = csv.writer(subtitle_file)
         writer.writerows(valid_sentences)
+
+def extract_subtitle_counts():
+    with open(os.path.join(os.getcwd(), "data\\subtitle_count_restricted.csv"), "r") as vocab_file:
+        vocabulary = [line.replace("\n", "").split(",")[0] for line in vocab_file.readlines()]
+        tokenizer = Tokenizer(vocabulary)
+
+    subtitle_file_path = "D:\\bobsl_v1_4_subtitles\\bobsl\\v1.4\\original_data\\subtitles\\audio-aligned"
+    normaliser = TextNormaliser()
+
+    results = []
+    i = 0
+    subtitle_file_list = os.listdir(subtitle_file_path)
+    for subtitle_file in subtitle_file_list:
+        count = 0
+        try:
+            for sub in webvtt.read(os.path.join(subtitle_file_path, subtitle_file)):
+                subtitle = normaliser.normalize_text(sub.text, lower=True, stop_words=True, lemmetize=True)
+                if all([word in vocabulary for word in subtitle.split(" ")]):
+                    count += 1
+        except Exception:
+            ()
+        results.append([subtitle_file, count])
+        i += 1
+        if (i%100) == 0:
+            print(f'{i}/{len(subtitle_file_list)} files processed')
+
+    with open(os.path.join(os.getcwd(), "data", "subtitle_file_count.csv"), mode="w", newline="") as csvfile:
+        writer = csv.writer(csvfile)
+        writer.writerows(results)
+
+def extract_data_split():
+    subtitle_count_file = os.path.join(os.getcwd(), "data", "subtitle_file_count.csv")
+    if not os.path.exists(subtitle_count_file):
+        extract_subtitle_counts()
+    
+    with open(subtitle_count_file, newline='') as csvfile:
+        reader = csv.reader(csvfile)
+        results = [[row[0], int(row[1])] for row in reader]
+
+    total = sum([int(r[1]) for r in results])
+
+    training_set, test_set = [], []
+    current_sum = 0
+    
+    for file_name, count in sorted(results, key=lambda x: x[1], reverse=True):
+        if current_sum + count <= (total*0.8) or not training_set:
+            training_set.append((file_name, count))
+            current_sum += count
+        else:
+            test_set.append((file_name, count))
+    
+    with open(os.path.join(os.getcwd(), "data", 'data_split.csv'), 'w', newline='') as csvfile:
+        writer = csv.writer(csvfile)
+        writer.writerow(["80% List", "Count", "20% List", "Count"])
+        for i in range(max(len(training_set), len(test_set))):
+            row = [training_set[i][0], training_set[i][1]] if i < len(training_set) else ["", ""]
+            row += [test_set[i][0], test_set[i][1]] if i < len(test_set) else ["", ""]
+            writer.writerow(row)
+
+extract_data_split()
