@@ -93,6 +93,8 @@ def extract_subtitle_counts():
         writer.writerows(results)
 
 def extract_data_split():
+    # TODO: consider whether semantics of videos will make a difference as to frequency
+    # i.e. if all instances of a word appear in test over training
     subtitle_count_file = os.path.join(os.getcwd(), "data", "subtitle_file_count.csv")
     if not os.path.exists(subtitle_count_file):
         extract_subtitle_counts()
@@ -115,7 +117,7 @@ def extract_data_split():
     
     with open(os.path.join(os.getcwd(), "data", 'data_split.csv'), 'w', newline='') as csvfile:
         writer = csv.writer(csvfile)
-        writer.writerow(["80% List", "Count", "20% List", "Count"])
+        writer.writerow(["Training set", "Count", "Test set", "Count"])
         for i in range(max(len(training_set), len(test_set))):
             row = [training_set[i][0], training_set[i][1]] if i < len(training_set) else ["", ""]
             row += [test_set[i][0], test_set[i][1]] if i < len(test_set) else ["", ""]

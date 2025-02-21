@@ -1,6 +1,8 @@
 import os
+import csv
 import webvtt
 import mediapipe as mp
+import pandas as pd
 
 from preprocessing.mov_file_converter import standardise_format
 from video_pose_estimator import process_video
@@ -50,20 +52,28 @@ decoder = BSLDecoder(embed_dim, num_heads=8, vocab_size=vocab_size, dropout=0.1,
 
 # Loads the landmarking model
 with mp.solutions.holistic.Holistic(min_detection_confidence=0.5, min_tracking_confidence=0.5) as holistic:
-    subtitle_files = os.listdir(subtitle_file_path)
+    data_split = os.path.join(os.getcwd(), "data", "data_split.csv")
+    if not os.path.exists(data_split):
+        subtitle_frequency_extractor.extract_data_split()
+    
+    data_split = pd.read_csv(os.path.join(os.getcwd(), "data\\data_split.csv"))
+    training_data_set = data_split.iloc[1:, 0].tolist()
+    test_data_set = [value for value in data_split.iloc[1:, 2].tolist() if pd.notna(value)]
+
     # If previous learning is detected, skip to the first unprocessed video
     if os.path.exists(os.path.join(os.getcwd(), "data\\most_recent_video.txt")) and encoder.loaded_weights and decoder.loaded_weights:
         with open(os.path.join(os.getcwd(), "data\\most_recent_video.txt"), "r") as file:
             last_video = file.read()
-            last_video_index = subtitle_files.index(last_video)
-            subtitle_files = subtitle_files[last_video_index:]
+            last_video_index = training_data_set.index(last_video)
+            training_data_set = training_data_set[last_video_index:]
 
     # Processes the sections of each video which have subtitles containing only the reduced vocab
-    for subtitle_file in subtitle_files:
+    for subtitle_file in training_data_set:
         for sub in webvtt.read(os.path.join(subtitle_file_path, subtitle_file)):
-            subtitle = normaliser.normalize_text(sub.text, lower=True, stop_words=True, lemmetize=True)
+            subtitle = normaliser.normalize_text(sub.text, lower=True, stop_words=False, lemmetize=False)
             if all([word in vocabulary for word in subtitle.split(" ")]):
-                process_video(os.path.join("", subtitle_file.split(".")[0] + ".mp4"),
+                # if input(f'subtitle: {subtitle} ') != "":
+                process_video(os.path.join(mp4_file_path, subtitle_file.split(".")[0] + ".mp4"),
                                 [sub.start, sub.end],
                                 subtitle,
                                 encoder,
@@ -71,5 +81,5 @@ with mp.solutions.holistic.Holistic(min_detection_confidence=0.5, min_tracking_c
                                 holistic,
                                 tokenizer)
                 # Save the most recent video processed to a text file
-                with open(os.path.join(os.getcwd(), "data\\most_recent_video.txt"), "w") as file:
-                    file.write(subtitle_file.split(".")[0] + ".mp4")
+                # with open(os.path.join(os.getcwd(), "data\\most_recent_video.txt"), "w") as file:
+                #     file.write(subtitle_file.split(".")[0] + ".mp4")

@@ -15,19 +15,18 @@ class PositionalEncoding(nn.Module):
     def forward(self, x):
         return x + self.pe[:, :x.size(1), :].to(x.device)
     
-
 class BSLEncoder(nn.Module):
     def __init__(self, embed_dim, num_heads=8, dropout=0.1, lr=0.001):
         '''
-            Transformer Encoder for sequences of 225x1 vectors.
+            Transformer Encoder for sequences of 300x1 vectors.
 
-            The input is expected to be a batch of sequences of shape (batch_size, seq_len, 225, 1).
+            The input is expected to be a batch of sequences of shape (batch_size, seq_len, 300, 1).
             It is projected to (seq_len, batch_size, embed_dim) before passing through the transformer layers.
         '''
 
         super(BSLEncoder, self).__init__()
 
-        self.embed = nn.Linear(225, embed_dim)
+        self.embed = nn.Linear(300, embed_dim)
         self.positional_encoding = PositionalEncoding(embed_dim)
 
         self.attention = nn.MultiheadAttention(embed_dim, num_heads, dropout=dropout)
@@ -69,22 +68,23 @@ class BSLEncoder(nn.Module):
             if param.dim() > 1:
                 nn.init.xavier_uniform_(param)
 
-    def forward(self, input, embedded=False):
+    def forward(self, input_tensor, embedded=False):
         '''
             Forward pass for encoding attention and feedforward layers.
 
-            Input Shape: (batch_size, seq_len, 225, 1)
+            Input Shape: (batch_size, seq_len, 300, 1)
             Output Shape: (batch_size, seq_len, embed_dim)
         '''
-        if not embedded:
-            input = input.squeeze(-1)
-            input = self.embed(input)
-        input = self.positional_encoding(input) 
-        
-        # transposes to (seq_len, batch_size, embed_dim)
-        input = input.permute(1, 0, 2)
 
-        attn_output, _ = self.attention(input, input, input)
+        if not embedded:
+            input_tensor = input_tensor.squeeze(-1)
+            input_tensor = self.embed(input_tensor)
+        input_tensor = input_tensor.unsqueeze(0)
+        input_tensor = self.positional_encoding(input_tensor) 
+        
+        input_tensor = input_tensor.permute(1, 0, 2)
+
+        attn_output, _ = self.attention(input_tensor, input_tensor, input_tensor)
         attn_output = attn_output + self.attn_dropout(attn_output)
         attn_output = self.attn_norm(attn_output)
 
@@ -92,13 +92,13 @@ class BSLEncoder(nn.Module):
         feed_output = feed_output + self.feedforward_dropout(feed_output)
         feed_output = self.feedforward_norm(feed_output)
 
-        # Transpose back to (batch_size, seq_len, embed_dim)
         return feed_output.permute(1, 0, 2)
 
     def save_weights(self):
         '''
             Saves learned weights to a file.
         '''
+        # print("Encoder weights saved!")
         torch.save(self.state_dict(), self.weight_path)
 
 class BSLDecoder(nn.Module):
@@ -119,7 +119,7 @@ class BSLDecoder(nn.Module):
         self.masked_norm = nn.LayerNorm(embed_dim)
         self.masked_dropout = nn.Dropout(dropout)
 
-        self.encoded_multihead_attn = nn.MultiheadAttention(embed_dim, num_heads, dropout=dropout)
+        self.encoded_multihead_attn = nn.MultiheadAttention(embed_dim, num_heads, dropout=dropout, batch_first=True)
         self.encoded_multihead_norm = nn.LayerNorm(embed_dim)
         self.encoded_multihead_dropout = nn.Dropout(dropout)
 
@@ -138,6 +138,7 @@ class BSLDecoder(nn.Module):
         self.weight_path = "model/decoder_weights.pth"
         self.loaded_weights = False
         self.optimizer = torch.optim.AdamW(self.parameters(), lr=lr)
+        self.criterion = nn.CrossEntropyLoss()  # TODO: Consider criterion
 
         # Load weights if available
         if os.path.exists(self.weight_path):
@@ -206,4 +207,5 @@ class BSLDecoder(nn.Module):
         """
             aves learned weights to a file.
         """
+        # print("Decoder weights saved!")
         torch.save(self.state_dict(), self.weight_path)
