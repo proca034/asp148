@@ -1,0 +1,17 @@
+stages:
+  - download
+
+download_data:
+  stage: download
+  script:
+    - echo "Downloading dataset..."
+    - wget -O /data/BOBSL_videos.tar "https://thor.robots.ox.ac.uk/bobsl/v1.4/original_data/bobsl_v1_4_videos_mp4.tar"
+    - tar -xvf /data/BOBSL_videos.tar -C /data/video_data/
+
+    - wget -O /data/BOBSL_subtitles.tar.gz "https://thor.robots.ox.ac.uk/bobsl/v1.4/original_data/bobsl_v1_4_subtitles.tar.gz"
+    - tar -xzvf /data/BOBSL_subtitles.tar.gz -C /data/video_data/
+  artifacts:
+    paths:
+      - /data/video_data/
+  only:
+    - main
