@@ -11,10 +11,10 @@ from nltk import pos_tag
 from nltk.corpus import wordnet
 from nltk.stem import WordNetLemmatizer
 
-import os, random, webvtt
-
 class TextNormaliser:
     def __init__(self):
+        # TODO: change so lower, lemmetize, stop_words are set at initialisation
+        # TODO: will save computation as will not need to be set every time
         self.nlp = spacy.load("en_core_web_sm")
         self.lemmatizer = WordNetLemmatizer()
         self.punctuation_table = str.maketrans('', '', string.punctuation)

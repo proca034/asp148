@@ -26,7 +26,7 @@ def base_extract():
             writer = csv.writer(file)
             writer.writerows(sorted([[subtitle, count] for subtitle, count in subtitle_count.items()], key=lambda x: x[1], reverse=True))
 
-def get_limited_vocab(n=1000):
+def get_limited_vocab(n=100):
     normaliser = TextNormaliser()
 
     if not os.path.exists(os.path.join(os.getcwd(), "data\\subtitle_count.csv")):
@@ -35,7 +35,7 @@ def get_limited_vocab(n=1000):
     # Fetches the top n most common words
     with open(os.path.join(os.getcwd(), "data\\subtitle_count.csv"), "r") as file:
         words = [line.replace("\n", "").split(",") for line in file.readlines()]
-        words = [term[0] for term in words[:n]]
+        words = [term[0] for term in words if int(term[-1]) >= n]
 
     # Fetches all sentences containing only the top n most common words
     valid_sentences = []
@@ -44,10 +44,12 @@ def get_limited_vocab(n=1000):
         if i % 100 == 0:
             print(f'{i}/{len(os.listdir(subtitle_path))} files processed')
 
-        for sub in webvtt.read(os.path.join(subtitle_path, file)):
-            subtitle = normaliser.normalize_text(sub.text, lower=True, stop_words=True, lemmetize=True)
-            if all([word in words for word in subtitle.split(" ")]):
-                valid_sentences.append([file, subtitle])
+        try:
+            for sub in webvtt.read(os.path.join(subtitle_path, file)):
+                subtitle = normaliser.normalize_text(sub.text, lower=True, stop_words=True, lemmetize=True)
+                if all([word in words for word in subtitle.split(" ")]):
+                    valid_sentences.append([file, subtitle])
+        except Exception: ()
 
     # Counts the frequency of each word in the valid sentences
     subtitle_count = {}
@@ -58,13 +60,17 @@ def get_limited_vocab(n=1000):
     # Writes the valid sentences and the word frequency to file
     with open(os.path.join(os.getcwd(), "data", "subtitle_count_restricted.csv"), mode="w", newline="") as csvfile:
         writer = csv.writer(csvfile)
-        writer.writerows(sorted([[subtitle, count] for subtitle, count in subtitle_count.items()], key=lambda x: x[1], reverse=True))
+        writer.writerows([[word] for word in words])
+        #writer.writerows(sorted([[subtitle, count] for subtitle, count in subtitle_count.items()], key=lambda x: x[1], reverse=True))
     with open(os.path.join(os.getcwd(), "data", "limited_vocab_subtitles.txt"), mode="w", newline="") as subtitle_file:
         writer = csv.writer(subtitle_file)
         writer.writerows(valid_sentences)
 
 def extract_subtitle_counts():
-    with open(os.path.join(os.getcwd(), "data\\subtitle_count_restricted.csv"), "r") as vocab_file:
+    restricted_vocab_file = os.path.join(os.getcwd(), "data\\subtitle_count_restricted.csv")
+    if not os.path.exists(restricted_vocab_file):
+        get_limited_vocab()
+    with open(restricted_vocab_file, "r") as vocab_file:
         vocabulary = [line.replace("\n", "").split(",")[0] for line in vocab_file.readlines()]
         tokenizer = Tokenizer(vocabulary)
 

@@ -6,7 +6,8 @@ class Tokenizer():
         self.end_token = "<END>"
         self.pad_token = "<PAD>"
     
-        self.vocab = vocab + [self.start_token, self.end_token, self.pad_token]
+        self.vocab = list(vocab) + [self.start_token, self.end_token, self.pad_token]
+        self.end_token_index = self.vocab.index(self.end_token)
         
         self.token_to_id = {token: idx for idx, token in enumerate(self.vocab)}
         self.id_to_token = {idx: token for idx, token in enumerate(self.vocab)}

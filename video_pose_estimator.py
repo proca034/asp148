@@ -1,6 +1,9 @@
 from preprocessing.process_landmarks import handle_landmarks
+from preprocessing.language_normaliser import TextNormaliser
+
 import cv2
 import torch
+import numpy as np
 
 import pprint
 
@@ -90,5 +93,143 @@ def process_video(file_path, timestamps, subtitles, encoder, decoder, holistic, 
     encoder.optimizer.step()
     decoder.optimizer.step()
 
-    encoder.save_weights()
-    decoder.save_weights()
+
+
+def predict(file_path, encoder, decoder, holistic, tokenizer, timestamps=[0, 0], step=1, max_length=50):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    cap = cv2.VideoCapture(file_path)
+    start_time, end_time = list(map(to_ms, timestamps))
+    cap.set(cv2.CAP_PROP_POS_MSEC, start_time)
+
+    if not cap.isOpened():
+        print("Error: Could not open video file.")
+        return
+
+    input_sequence = []
+
+    while cap.isOpened():
+        if int(cap.get(cv2.CAP_PROP_POS_FRAMES)) % step == 0:
+            ret, frame = cap.read()
+            if not ret or cap.get(cv2.CAP_PROP_POS_MSEC) > end_time:
+                break
+
+            image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            results = holistic.process(image)
+            landmark_vector = handle_landmarks(results)
+
+            input_sequence.append(landmark_vector)
+
+    cap.release()
+
+    if len(input_sequence) == 0:
+        print("Error: No landmarks extracted from video.")
+        return
+
+    input_tensor = torch.stack(input_sequence, dim=0).squeeze(1).to(device)  # Shape: (seq_len, 300)
+
+    encoder_outputs = encoder(input_tensor)
+
+    decoder_input = torch.tensor([[tokenizer.token_to_id[tokenizer.start_token]]], dtype=torch.long).to(device)
+
+    encoder.optimizer.zero_grad()
+    decoder.optimizer.zero_grad()
+
+    predicted_subtitle = []
+
+    for _ in range(max_length):
+        decoder_output = decoder(decoder_input, encoder_outputs)
+
+        # input(f'decoder_output.shape: {decoder_output.shape}')
+
+        # np.savetxt("C:\\Users\\adam_\\OneDrive\\Documents\\Uni\\3rd year\\Project\\asp148\\data\\tensor.csv",
+        #            decoder_output.detach().squeeze().numpy(),
+        #            delimiter=",")
+
+        predicted = torch.argmax(decoder_output, dim=-1)
+
+        predicted_subtitle.append(predicted.item())
+
+        if predicted == tokenizer.end_token_index:
+            break
+
+        decoder_input = predicted
+        if _ == max_length:
+            print("Killing prediction on length")
+    
+    return tokenizer.detokenize_subtitles(predicted_subtitle)
+
+# from preprocessing.subtitleTokenizer import Tokenizer
+# from BSLTranslator import BSLEncoder, BSLDecoder
+
+# import os
+# import mediapipe as mp
+# import webvtt
+
+# embed_dim = 512
+
+# with open(os.path.join(os.getcwd(), "data\\subtitle_count_restricted.csv"), "r") as vocab_file:
+#     vocabulary = {line.strip().split(",")[0] for line in vocab_file}
+#     print(f'V = {len(vocabulary)}')
+#     tokenizer = Tokenizer(vocabulary)
+    
+# encoder = BSLEncoder(embed_dim, num_heads=8, dropout=0.1, lr=0.001)
+# decoder = BSLDecoder(embed_dim, num_heads=8, vocab_size=len(vocabulary), dropout=0.1, lr=0.01)
+# normaliser = TextNormaliser()
+
+# file_path = "D:\\bobsl_v1_4_videos_mp4\\bobsl\\v1.4\\original_data\\videos\\mp4\\6176002769648859850.mp4"
+# # subtitle_file = "D:\\bobsl_v1_4_subtitles\\bobsl\\v1.4\\original_data\\subtitles\\audio-aligned\\6176002769648859850.vtt"
+# subtitle_file = "D:\\bobsl\\v1.4\\manual_annotations\\signing_aligned_subtitles\\5085344787448740525.vtt"
+# subtitle = {}
+
+# for sub in webvtt.read(subtitle_file):
+#     sub.text = normaliser.normalize_text(sub.text, lower=True, stop_words=False, lemmetize=False)
+#     print(f'{sub.text}: {[word in vocabulary for word in sub.text.split()]}')
+#     # if all(word in vocabulary for word in sub.text.split()):
+#     if input(sub.text + " ").lower() != "":
+#         subtitle = sub
+#         break
+#     # else:
+#     #     input(f'Skipping {sub.text}')
+
+# input(f'predicting: {subtitle}')
+
+# with mp.solutions.holistic.Holistic(min_detection_confidence=0.5, min_tracking_confidence=0.5) as holistic:
+#     prediction = predict(file_path,
+#                          encoder,
+#                          decoder,
+#                          holistic,
+#                          tokenizer,
+#                          timestamps=[subtitle.start, subtitle.end])
+#     print(f'Prediction: "{prediction}"')
+#     print(f'Actual subtitle: {subtitle.text}')
+
+# import os
+# import json
+# from preprocessing.language_normaliser import TextNormaliser
+
+# def valid(subtitle):
+#     subtitle = normaliser.normalize_text(subtitle, lower=True, stop_words=False, lemmetize=False)
+#     return set(subtitle.split()).issubset(vocabulary)  # Faster set lookup
+
+# # Define paths
+# json_dir = "C:\\Users\\adam_\\OneDrive\\Documents\\Uni\\3rd year\\Project\\asp148\\data\\landmarks"
+# subs = 0
+# normaliser = TextNormaliser()
+
+# # Load vocabulary efficiently
+# with open(os.path.join(os.getcwd(), "data\\subtitle_count_restricted.csv"), "r") as vocab_file:
+#     vocabulary = {line.strip().split(",")[0] for line in vocab_file}  # Direct iteration (no readlines())
+
+# json_list = os.listdir(json_dir)
+
+# for i, json_file in enumerate(json_list, 1):
+#     print(f'{i}/{len(json_list)} files processed')
+#     try:
+#         with open(os.path.join(json_dir, json_file)) as f:
+#             d = json.load(f)
+#             subs += sum(valid(sub) for sub in d)
+#     except Exception as e:
+#         print(f"Error processing {json_file}: {e}")
+
+# print(f"{subs} subtitles are ready to be processed")

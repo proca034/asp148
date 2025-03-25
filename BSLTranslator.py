@@ -1,6 +1,8 @@
 import torch
 import torch.nn as nn
 import os
+import cv2
+from preprocessing.process_landmarks import handle_landmarks
 
 class PositionalEncoding(nn.Module):
     def __init__(self, d_model, max_len=5000):
@@ -98,11 +100,14 @@ class BSLEncoder(nn.Module):
         '''
             Saves learned weights to a file.
         '''
-        # print("Encoder weights saved!")
-        torch.save(self.state_dict(), self.weight_path)
+        try:
+            os.makedirs(os.path.dirname(self.weight_path), exist_ok=True)
+            torch.save(self.state_dict(), self.weight_path)
+        except Exception as e:
+            print(e)
 
 class BSLDecoder(nn.Module):
-    def __init__(self, embed_dim, num_heads=8, vocab_size=1000, dropout=0.1, lr=0.01):
+    def __init__(self, embed_dim, num_heads=8, vocab_size=3450, dropout=0.1, lr=0.01):
         """
             Transformer Decoder for text sequences.
             
@@ -112,7 +117,8 @@ class BSLDecoder(nn.Module):
 
         super(BSLDecoder, self).__init__()
 
-        self.embedding = nn.Embedding(vocab_size, embed_dim)
+        self.vocab_size = vocab_size + 3
+        self.embedding = nn.Embedding(self.vocab_size, embed_dim) # Adds 3 to vocab size for start, end and pad tokens
         self.positional_encoding = PositionalEncoding(embed_dim)
 
         self.masked_multihead_attn = nn.MultiheadAttention(embed_dim, num_heads, dropout=dropout)
@@ -132,7 +138,7 @@ class BSLDecoder(nn.Module):
         self.feedforward_norm = nn.LayerNorm(embed_dim)
         self.feedforward_dropout = nn.Dropout(dropout)
 
-        self.linear = nn.Linear(embed_dim, vocab_size)
+        self.linear = nn.Linear(embed_dim, self.vocab_size)
         self.softmax = nn.Softmax(dim=-1)
         
         self.weight_path = "model/decoder_weights.pth"
@@ -174,8 +180,11 @@ class BSLDecoder(nn.Module):
             - encoder_outputs: (seq_len, batch_size, embed_dim) encoded representations
 
             Output:
-            - Logits over vocabulary: (batch_size, seq_len, vocab_size)
+            - Logits over vocabulary: (batch_size, 1, vocab_size)
         """
+
+        if encoder_outputs.dim() == 2:
+            encoder_outputs = encoder_outputs.unsqueeze(0)
 
         batch_size, seq_len = output_tokens.shape
 
@@ -208,4 +217,67 @@ class BSLDecoder(nn.Module):
             aves learned weights to a file.
         """
         # print("Decoder weights saved!")
-        torch.save(self.state_dict(), self.weight_path)
+        try:
+            os.makedirs(os.path.dirname(self.weight_path), exist_ok=True)
+            torch.save(self.state_dict(), self.weight_path)
+        except Exception as e:
+            print(e)
+
+class BSLTransformer():
+    def __init__(self, embed_dim, vocab_size, tokenizer, holistic, num_heads=8, dropout=0.1, lr=0.01):
+        self.encoder = BSLEncoder(embed_dim, num_heads=num_heads, dropout=dropout, lr=lr)
+        self.decoder = BSLDecoder(embed_dim, num_heads=num_heads, vocab_size=vocab_size, dropout=dropout, lr=lr)
+        self.tokenizer = tokenizer
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.holistic = holistic
+
+    def translate_from_file(self, file_path, max_length=50, step=1):
+        cap = cv2.VideoCapture(file_path)
+
+        if not cap.isOpened():
+            print("Error: Could not open video file.")
+            return
+
+        input_sequence = []
+
+        while cap.isOpened():
+            if int(cap.get(cv2.CAP_PROP_POS_FRAMES)) % step == 0:
+                ret, frame = cap.read()
+                if not ret:
+                    break
+
+                image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                results = self.holistic.process(image)
+                landmark_vector = handle_landmarks(results)
+
+                input_sequence.append(landmark_vector)
+
+        cap.release()
+
+        if len(input_sequence) == 0:
+            print("Error: No landmarks extracted from video.")
+            return
+
+        input_tensor = torch.stack(input_sequence, dim=0).squeeze(1).to(self.device)  # Shape: (seq_len, 300)
+
+        encoder_outputs = self.encoder(input_tensor)
+
+        decoder_input = torch.tensor([[self.tokenizer.token_to_id[self.tokenizer.start_token]]], dtype=torch.long).to(self.device)
+
+        self.encoder.optimizer.zero_grad()
+        self.decoder.optimizer.zero_grad()
+
+        predicted_subtitle = []
+
+        for _ in range(max_length):
+            decoder_output = self.decoder(decoder_input, encoder_outputs)
+
+            predicted = torch.argmax(decoder_output, dim=-1)
+            predicted_subtitle.append(predicted.item())
+
+            if predicted == self.tokenizer.end_token_index:
+                break
+
+            decoder_input = predicted
+        
+        return self.tokenizer.detokenize_subtitles(predicted_subtitle)
