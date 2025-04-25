@@ -15,7 +15,7 @@ def base_extract():
             if i % 100 == 0:
                 print(f'{i}/{file_count} files processed')
             for sub in webvtt.read(os.path.join(base_path, subtitle_file)):
-                for word in normaliser.normalize_text(sub.text, lower=True, stop_words=True, lemmetize=True).split(" "):
+                for word in normaliser.normalise_text(sub.text, lower=True, stop_words=True, lemmetise=True).split(" "):
                     subtitle_count[word] = subtitle_count.get(word, 0) + 1
 
         with open(os.path.join(os.getcwd(), "data", "subtitle_count.csv"), mode="w", newline="") as file:
@@ -46,7 +46,7 @@ def get_limited_vocab(n=100):
 
         try:
             for sub in webvtt.read(os.path.join(subtitle_path, file)):
-                subtitle = normaliser.normalize_text(sub.text, lower=True, stop_words=True, lemmetize=True)
+                subtitle = normaliser.normalise_text(sub.text, lower=True, stop_words=True, lemmetise=True)
                 if all([word in words for word in subtitle.split(" ")]):
                     valid_sentences.append([file, subtitle])
         except Exception: ()
@@ -84,7 +84,7 @@ def extract_subtitle_counts():
         count = 0
         try:
             for sub in webvtt.read(os.path.join(subtitle_file_path, subtitle_file)):
-                subtitle = normaliser.normalize_text(sub.text, lower=True, stop_words=True, lemmetize=True)
+                subtitle = normaliser.normalise_text(sub.text, lower=True, stop_words=True, lemmetise=True)
                 if all([word in vocabulary for word in subtitle.split(" ")]):
                     count += 1
         except Exception:
@@ -129,4 +129,33 @@ def extract_data_split():
             row += [test_set[i][0], test_set[i][1]] if i < len(test_set) else ["", ""]
             writer.writerow(row)
 
-extract_data_split()
+
+
+import json
+from tqdm import tqdm
+def main():
+    aligned_landmark_dir = "C:\\Users\\adam_\\OneDrive\\Documents\\Uni\\3rd year\\Project\\asp148\\data\\aligned_landmarks"
+    old_aligned_landmark_dir = "C:\\Users\\adam_\\OneDrive\\Documents\\Uni\\3rd year\\Project\\asp148\\data\\old_aligned_landmarks"
+    aligned_landmark_dir_b = "D:\\Backup data\\aligned_landmarks"
+
+    t1 = [os.path.join(aligned_landmark_dir, file) for file in os.listdir(aligned_landmark_dir)]
+    t2 = [os.path.join(old_aligned_landmark_dir, file) for file in os.listdir(old_aligned_landmark_dir)]
+    t3 = [os.path.join(aligned_landmark_dir_b, file) for file in os.listdir(aligned_landmark_dir_b)]
+    all_files = t1+t2+t3
+
+    normaliser = TextNormaliser()
+
+    vocab = {}
+
+    for json_file in tqdm(all_files):
+        data = json.load(open(json_file, "r"))["data"]
+        if type(data) == dict:
+            data = [{"subtitle": subtitle} for (subtitle, landmarks) in data.items()]
+        for sub in data:
+            subtitle = normaliser.normalise_text(sub["subtitle"].lower(), lower=False, stop_words=False, lemmetise=False)
+            #input(f'subtitle.split(" "): {subtitle.lower().split(" ")}')
+            for term in subtitle.split(" "):
+                vocab[term] = vocab.get(term, 0) + 1
+    with open(os.path.join(os.getcwd(), "data", "subtitle_count.csv"), mode="w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerows([[subtitle, count] for subtitle, count in vocab.items()])

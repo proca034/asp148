@@ -28,10 +28,12 @@ def time_to_frame(time):
     return int(vtt_time_to_seconds(time) * frame_rate)
 
 video_path = "D:\\bobsl_v1_4_videos_mp4\\bobsl\\v1.4\\original_data\\videos\\mp4"
-subtitle_path = "D:\\bobsl\\v1.4\\manual_annotations\\signing_aligned_subtitles"
+# subtitle_path = "D:\\bobsl\\v1.4\\manual_annotations\\signing_aligned_subtitles"
+subtitle_path = "D:\\bobsl_v1_4_auto_signing_aligned_subtitles_auto_sat_aligned\\bobsl\\v1.4\\automatic_annotations\\signing_aligned_subtitles\\auto_sat_aligned"
 step = 1
 i = len(os.listdir('data/aligned_landmarks'))
-aligned_subtitles = os.listdir("D:\\bobsl\\v1.4\\manual_annotations\\signing_aligned_subtitles")
+# aligned_subtitles = os.listdir("D:\\bobsl\\v1.4\\manual_annotations\\signing_aligned_subtitles")
+aligned_subtitles = os.listdir(subtitle_path)
 
 with mp.solutions.holistic.Holistic(min_detection_confidence=0.5, min_tracking_confidence=0.5) as holistic:
     for subtitle_file in aligned_subtitles:
@@ -80,7 +82,8 @@ with mp.solutions.holistic.Holistic(min_detection_confidence=0.5, min_tracking_c
             
             cap.release()
 
-            landmarks_file = f'data/aligned_landmarks/{video_file.replace('.mp4', '.json')}'
+            landmarks_file = f'data/new_aligned_landmarks/{video_file.replace('.mp4', '.json')}'
+            # TODO: these should not rly by seperate, but for ease they are
             os.makedirs(os.path.dirname(landmarks_file), exist_ok=True)
             with open(landmarks_file, "w") as json_file:
                 json.dump(video_data, json_file, indent=4, default=lambda x: x.tolist() if hasattr(x, "tolist") else x)

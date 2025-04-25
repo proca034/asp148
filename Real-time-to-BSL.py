@@ -4,7 +4,7 @@ import os
 import mediapipe as mp
 import numpy as np
 
-from PyQt5.QtWidgets import QApplication, QLabel, QWidget, QVBoxLayout, QLineEdit, QPushButton, QFileDialog, QTextEdit
+from PyQt5.QtWidgets import QApplication, QMessageBox, QLabel, QWidget, QVBoxLayout, QHBoxLayout, QSpinBox, QPushButton, QFileDialog, QTextEdit
 from PyQt5.QtGui import QPixmap, QImage
 from PyQt5.QtCore import QTimer
 
@@ -24,6 +24,13 @@ class LiveImageViewer(QWidget):
                                          holistic=self.holistic)
 
         self.cap = cv2.VideoCapture(0)
+        
+        if not self.cap.isOpened():
+            print("Error: Camera not found!")
+        else:
+            print("Camera found!")
+        self.live_captioning = False
+        self.current_frames = []
         self.image_label = QLabel(self)
         self.video_width = 640
         self.video_height = 480
@@ -34,14 +41,53 @@ class LiveImageViewer(QWidget):
         self.text_field.setReadOnly(True)
         self.text_field.setMinimumHeight(80)
 
-        self.translate_button = QPushButton("Load file", self)
-        self.translate_button.clicked.connect(self.translate_from_file)
+        self.caption_toggle = QPushButton("Start captioning", self)
+        self.caption_toggle.clicked.connect(lambda: self.toggle_captioning(not self.live_captioning))
 
-        layout = QVBoxLayout()
-        layout.addWidget(self.image_label)
-        layout.addWidget(self.text_field)
-        layout.addWidget(self.translate_button)
-        self.setLayout(layout)
+        self.mode_toggle = QPushButton("Load file", self)
+        self.mode_toggle.clicked.connect(self.translate_from_file)
+
+        self.save_button = QPushButton("Save captions to file", self)
+        self.save_button.clicked.connect(self.save_captions)
+        self.save_button.setFixedHeight(64)
+
+        self.clear_button = QPushButton("Clear captions", self)
+        self.clear_button.clicked.connect(self.clear_captions)
+        self.clear_button.setFixedHeight(30)
+
+        self.frame_skip_label = QLabel("Frame skip:", self)
+        self.frame_skip_input = QSpinBox(self)
+        self.frame_skip_input.setMinimum(0)
+        self.frame_skip_input.setMaximum(5)
+        self.frame_skip_input.setValue(1)
+        self.frame_skip_input.setFixedHeight(30)
+        self.frame_skip_input.setFixedWidth(100)
+        self.frames_skipped = 0
+
+
+        button_layout = QHBoxLayout()
+        button_layout.addWidget(self.caption_toggle)
+        button_layout.addWidget(self.mode_toggle)
+
+        frame_skip_layout = QHBoxLayout()
+        frame_skip_layout.addWidget(self.frame_skip_label)
+        frame_skip_layout.addWidget(self.frame_skip_input)
+
+        side_button_layout = QVBoxLayout()
+        side_button_layout.addWidget(self.clear_button)
+        side_button_layout.addLayout(frame_skip_layout)
+
+        bottom_buttons_layout = QHBoxLayout()
+        bottom_buttons_layout.addWidget(self.save_button, 1)
+        bottom_buttons_layout.addLayout(side_button_layout)
+
+        main_layout = QVBoxLayout()
+        main_layout.addLayout(button_layout)
+        main_layout.addWidget(self.image_label)
+        main_layout.addWidget(self.text_field)
+        main_layout.addLayout(bottom_buttons_layout)
+
+        self.setLayout(main_layout)
 
         self.setWindowTitle("BSL to text converter")
 
@@ -51,12 +97,71 @@ class LiveImageViewer(QWidget):
 
         self.setFixedSize(684, 674)
 
+        self.generated_captions = ""
+
+        self.frame_rate = self.cap.get(cv2.CAP_PROP_FPS)
+        if self.frame_rate == 0:
+            self.frame_rate = 30
+
+    def clear_captions(self):
+        self.text_field.setText("")
+        self.generated_captions = ""
+
+    def get_frame_skip(self):
+        return self.frame_skip_input.value()
+
+    def toggle_captioning(self, mode=None):
+        if mode is not None:
+            self.live_captioning = mode
+        else:
+            self.live_captioning = not self.live_captioning
+            
+        if self.live_captioning:
+            self.current_frames = []
+            self.caption_toggle.setText("Stop Captioning")
+            self.text_field.setText("")
+            self.generated_captions = ""
+        else:
+            self.caption_toggle.setText("Start Captioning")
+            self.text_field.setText("")
+            self.generated_captions = ""
+
+    def save_captions(self):
+        if self.generated_captions:
+            options = QFileDialog.Options()
+            file_name, _ = QFileDialog.getSaveFileName(self, "Save captions", "", "Text Files (*.txt);;All Files (*)", options=options)
+
+            if file_name:
+                with open(file_name, "w") as f:
+                    f.write(self.generated_captions)
+        else:
+            error_msg = QMessageBox()
+            error_msg.setIcon(QMessageBox.Warning)
+            error_msg.setText("No captions to save.")
+            error_msg.setWindowTitle("Warning")
+            error_msg.exec_()
+
     def process_incoming_image(self):
+        #TODO: change so it uses 'growing window' approach to process, rather than 'sliding window'
+        #once a window is processed, it's landmarks should be used in future iterations rather than
+        #reprocessing the same window
+        #TODO: catch no video by disabling all buttons
+        #TODO: modify so every n frame are extracted
+        #TODO: add landmark normalization to the model
         if self.cap is not None and self.cap.isOpened():
             ret, frame = self.cap.read()
             
             if ret:
                 frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+                if self.live_captioning:
+                    self.current_frames.append(frame)
+                    if len(self.current_frames) >= self.frame_rate:
+                        self.generated_captions = self.translator.live_translation(self.current_frames, self.generated_captions)
+                        self.text_field.setText(self.generated_captions)
+                        self.text_field.moveCursor(self.text_field.textCursor().End)
+                        self.current_frames = []
+
                 frame = self.add_black_borders(frame)
                 height, width, channel = frame.shape
                 bytes_per_line = 3 * width
@@ -67,18 +172,17 @@ class LiveImageViewer(QWidget):
                 self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
     def add_black_borders(self, frame):
+        #TODO: consider top/bottom borders as well
+
         h, w, _ = frame.shape
         target_w, target_h = self.video_width, self.video_height
         
-        # Scale while maintaining aspect ratio
         scale = min(target_w / w, target_h / h)
         new_w, new_h = int(w * scale), int(h * scale)
         resized_frame = cv2.resize(frame, (new_w, new_h))
         
-        # Create black background using numpy zeros array (black image)
         bordered_frame = np.zeros((target_h, target_w, 3), dtype=np.uint8)
         
-        # Compute centering
         x_offset = (target_w - new_w) // 2
         y_offset = (target_h - new_h) // 2
         bordered_frame[y_offset:y_offset+new_h, x_offset:x_offset+new_w] = resized_frame
@@ -89,12 +193,31 @@ class LiveImageViewer(QWidget):
         self.cap.release()
         event.accept()
 
+    def translate_from_live(self):
+        self.mode_toggle.setText("Load file")
+        self.mode_toggle.clicked.connect(self.translate_from_file)
+        self.caption_toggle.setEnabled(True)
+
+        if not self.cap.isOpened():
+            print("Error: Could not open video capture.")
+            return
+
+        self.cap = cv2.VideoCapture(0)
+
     def translate_from_file(self):
+        self.live_captioning = False
+        self.mode_toggle.setText("Caption live")
+        self.mode_toggle.clicked.disconnect()
+        self.mode_toggle.clicked.connect(self.translate_from_live)
+        self.toggle_captioning(False)
+        self.caption_toggle.setEnabled(False)
+
         options = QFileDialog.Options()
         file, _ = QFileDialog.getOpenFileName(self, "Select File to Translate", "", "MP4 Files (*.mp4);;All Files (*)", options=options)
         
         if file:
-            self.text_field.setText(self.translator.translate_from_file(file)[:10])
+            self.generated_captions = self.translator.translate_from_file(file)
+            self.text_field.setText(self.generated_captions)
             self.cap.release()
             self.cap = cv2.VideoCapture(file)
             self.timer.start(30)

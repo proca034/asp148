@@ -37,8 +37,8 @@ def parse_vtt(vtt_file_path):
             subtitles.append((start_time, end_time, text))
     return subtitles
 
-video_path = "D:\\bobsl_v1_4_videos_mp4\\bobsl\\v1.4\\original_data\\videos\\mp4"
-subtitle_path = "D:\\bobsl_v1_4_subtitles\\bobsl\\v1.4\\original_data\\subtitles\\audio-aligned"
+video_path = "C:\\Users\\adam_\\OneDrive\\Documents\\Uni\\3rd year\\Project\\asp148\\data\\mp4_files"
+subtitle_path = "C:\\Users\\adam_\\OneDrive\\Documents\\Uni\\3rd year\\Project\\asp148\\data\\subtitle_files"
 step = 1
 
 with open(os.path.join('data', 'data_split.csv'), "r") as csv_file:
@@ -51,8 +51,9 @@ with mp.solutions.holistic.Holistic(min_detection_confidence=0.5, min_tracking_c
         video_file = video_file.replace(".vtt", ".mp4")
         print(f'Processing {video_file}')
 
-        if video_file.replace(".mp4", ".json") in os.listdir('data/landmarks'):
-            continue
+        json_file_name = video_file.replace(".mp4", ".json")
+        # if json_file_name in os.listdir('data/aligned_landmarks') or json_file_name in os.listdir('data/old_aligned_landmarks'):
+        #     continue
 
         input_sequence = []
         cap = cv2.VideoCapture(os.path.join(video_path, video_file))
@@ -63,7 +64,7 @@ with mp.solutions.holistic.Holistic(min_detection_confidence=0.5, min_tracking_c
             continue
         subtitles = parse_vtt(subtitle_file)
         
-        video_data = {"data": {}}
+        video_data = {"data": []}
 
         if not cap.isOpened():
             print("Error: Could not open video file.")
@@ -101,11 +102,15 @@ with mp.solutions.holistic.Holistic(min_detection_confidence=0.5, min_tracking_c
                 input_sequence.append(landmark_vector.numpy()[0])
                 # input_sequence.append(landmark_vector)
             
-            video_data["data"][subtitle_text] = input_sequence
+            video_data["data"].append({
+                "subtitle": subtitle_text,
+                "timestamps": [subtitle_start, subtitle_end],
+                "landmarks": input_sequence
+            })
         
         cap.release()
 
-        landmarks_file = f'data/landmarks/{video_file.replace('.mp4', '.json')}'
+        landmarks_file = f'data/aligned_landmarks/{json_file_name}'
         os.makedirs(os.path.dirname(landmarks_file), exist_ok=True)
         with open(landmarks_file, "w") as json_file:
             json.dump(video_data, json_file, indent=4, default=lambda x: x.tolist() if hasattr(x, "tolist") else x)
