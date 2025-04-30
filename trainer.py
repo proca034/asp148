@@ -20,6 +20,8 @@ def train(subtitle, landmarks, encoder, decoder, tokenizer):
         decoder_input = torch.tensor(subtitle[:-1], dtype=torch.long).to(device)
         decoder_input = decoder_input.unsqueeze(0).to(device)  # Ensure decoder input is on the same device
 
+        input(f'decoder_input.shape: {decoder_input.shape}')
+
         input_tensor = input_tensor.unsqueeze(0)
 
         encoder.optimiser.zero_grad()
@@ -45,6 +47,65 @@ def train(subtitle, landmarks, encoder, decoder, tokenizer):
     except Exception as e:
         print(f"Error during train(): {e}")
         return 0
+
+def batch_train(subtitles, landmarks_batch, encoder, decoder, tokenizer, device):
+    try:
+        tokenized = []
+        decoder_inputs = []
+        targets = []
+        filtered_landmarks_batch = []
+
+        for subtitle, landmark in zip(subtitles, landmarks_batch):
+            padded = tokenizer.pad(subtitle)
+            tokens = tokenizer.tokenize_subtitles(padded)
+            if len(tokens) < 5:
+                continue  # skip BOTH subtitle and landmark if invalid
+            tokenized.append(tokens)
+            filtered_landmarks_batch.append(landmark)
+
+        if len(tokenized) == 0:
+            return torch.tensor(0.0, device=device), True  # handle empty batch
+
+        max_len = max(len(t) for t in tokenized)
+        for tokens in tokenized:
+            padded_tokens = tokens + [tokenizer.pad_token_index] * (max_len - len(tokens))
+            decoder_inputs.append(padded_tokens[:-1])
+            targets.append(padded_tokens[1:])
+
+        input_tensors = [torch.stack(lms, dim=0).squeeze(1) for lms in filtered_landmarks_batch]
+        input_tensor = torch.nn.utils.rnn.pad_sequence(input_tensors, batch_first=True).to(device)
+        # print(f'input_tensor.shape: {input_tensor.shape}')
+        decoder_input = torch.tensor(decoder_inputs, dtype=torch.long).to(device)
+        # print(f'decoder_input.shape: {decoder_input.shape}')
+        target_tensor = torch.tensor(targets, dtype=torch.long).to(device)
+        # print(f'target_tensor.shape: {target_tensor.shape}')
+
+        encoder.optimiser.zero_grad()
+        decoder.optimiser.zero_grad()
+
+        encoder_outputs = encoder(input_tensor)
+        # print(f'encoder_outputs.shape: {encoder_outputs.shape}')
+        decoder_output = decoder(decoder_input, encoder_outputs)
+        # print(f'decoder_output.shape: {decoder_output.shape}')
+
+        # input()
+
+        loss = decoder.criterion(decoder_output.view(-1, decoder_output.size(-1)), target_tensor.view(-1))
+
+        if torch.isnan(loss) or loss > 1000:
+            print(f'Skipping unstable loss: {loss.item()}')
+            return torch.tensor(0.0, device=device), True
+
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(encoder.parameters(), max_norm=1.0)
+        torch.nn.utils.clip_grad_norm_(decoder.parameters(), max_norm=1.0)
+        encoder.optimiser.step()
+        decoder.optimiser.step()
+
+        return loss.detach(), False
+    except Exception as e:
+        print(f"Error in batch_train: {e}")
+        return torch.tensor(0.0, device=device), True
 
 def SaLSA_train(subtitle, landmarks, encoder, decoder, tokenizer):
     try:

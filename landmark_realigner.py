@@ -195,7 +195,6 @@ def merge_missing_landmarks(json_file_name):
 
         # merged_landmarks = list(chain.from_iterable(merged_landmarks)) # flatten the list
 
-        #TODO: inefficient, fix later
         for i in range(len(merged_landmarks)):
             n = np.array(merged_landmarks[i]) 
             if n.shape == (1, 300):
@@ -351,7 +350,6 @@ def realign_landmarks():
                 
                 
                 
-                # TODO: fix this
                 if os.path.exists(os.path.join(filled_path, landmark_file)) and os.path.exists(os.path.join(missing_landmark_dir, landmark_file)):                    
                     if landmark_file not in os.listdir(aligned_path):
                         # Realigns the landmarks using the missing landmarks and correctly aligned subtitles

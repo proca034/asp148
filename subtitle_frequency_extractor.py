@@ -99,8 +99,6 @@ def extract_subtitle_counts():
         writer.writerows(results)
 
 def extract_data_split():
-    # TODO: consider whether semantics of videos will make a difference as to frequency
-    # i.e. if all instances of a word appear in test over training
     subtitle_count_file = os.path.join(os.getcwd(), "data", "subtitle_file_count.csv")
     if not os.path.exists(subtitle_count_file):
         extract_subtitle_counts()

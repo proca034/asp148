@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+import numpy as np
 import os
 import cv2
 import math
@@ -9,7 +10,6 @@ from salsa.SaLSA import SaLSA
 
 class PositionalEncoding(nn.Module):
     def __init__(self, d_model, dropout=0.1, max_len=5000):
-        # TODO: max_len=5000 means max of 5000 frames = max video length of 2.5 minutes (assuming 30fps)
         super().__init__()
         self.dropout = nn.Dropout(p=dropout)
 
@@ -286,6 +286,7 @@ class BSLEncoder(nn.Module):
             print("New encoder weights initialised")
 
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        print(f'encoder.device: {self.device}')
 
     def initialise_weights(self):
         for param in self.parameters():
@@ -293,15 +294,11 @@ class BSLEncoder(nn.Module):
                 nn.init.xavier_uniform_(param)
 
     def forward(self, landmark_tensor):
-        # print("landmark_tensor stats", landmark_tensor.min().item(), landmark_tensor.max().item())
-        # print(f'landmark_tensor.shape: {landmark_tensor.shape}')
+        landmark_tensor = landmark_tensor.to(self.device)
 
-        embedding = self.embed(landmark_tensor.to(self.device))
-        #print(f'embedding.device: {embedding.device}')
+        embedding = self.embed(landmark_tensor)
         positional_encoding = self.positional_encoding(embedding)
         positional_encoding_norm = self.norm1(positional_encoding)
-        #print(f'positional_encoding.device: {positional_encoding.device}')
-        #print(f'positional_encoding_norm.device: {positional_encoding_norm.device}')
 
         self_attn_output, self_attn_output_weights = self.MHSelfAttention(
             positional_encoding_norm.to(self.device),
@@ -310,12 +307,9 @@ class BSLEncoder(nn.Module):
         )
         self_attn_output = positional_encoding + self.dropout(self_attn_output)
         self_attn_output_norm = self.norm2(self_attn_output)
-        #print(f'self_attn_output.device: {self_attn_output.device}')
-        #print(f'self_attn_output_norm.device: {self_attn_output_norm.device}')
 
         feedforward_output = self.feedforward(self_attn_output_norm)
         feedforward_output = self_attn_output + self.dropout(feedforward_output)
-        #print(f'feedforward_output.device: {feedforward_output.device}')
 
         return feedforward_output
 
@@ -374,29 +368,16 @@ class BSLDecoder(nn.Module):
 
     def generate_mask(self, dimension):
         return torch.triu(torch.ones(dimension, dimension, dtype=torch.bool), diagonal=1)
-        # return torch.triu(torch.ones(dimension, dimension) * float('-inf'), diagonal=1)
 
     def forward(self, input_tokens, encoder_outputs):
-        # if (input_tokens >= self.vocab_size).any():
-        #     print("Invalid token in input_tokens")
-        # else:
-        #     print("All tokens are valid")
-
-
         input_tokens = input_tokens.to(self.device)
-        #print(f'input_tokens.device: {input_tokens.device}')
         encoder_outputs = encoder_outputs.to(self.device)
-        #print(f'encoder_outputs.device: {encoder_outputs.device}')
 
         embedding = self.embedding(input_tokens)
-        #print(f'embedding.device: {embedding.device}')
         positional_encoding = self.positional_encoding(embedding)
         positional_encoding_norm = self.norm1(positional_encoding)
-        #print(f'positional_encoding.device: {positional_encoding.device}')
-        #print(f'positional_encoding_norm.device: {positional_encoding_norm.device}')
 
         mask = self.generate_mask(input_tokens.shape[1]).to(self.device)
-        #print(f'mask.device: {mask.device}')
         masked_mha_output, masked_mha_weights = self.masked_multihead_attn(
             positional_encoding_norm.to(self.device),
             positional_encoding_norm.to(self.device),
@@ -405,23 +386,17 @@ class BSLDecoder(nn.Module):
         )
         masked_mha_output = positional_encoding + self.dropout(masked_mha_output)
         masked_mha_output_norm = self.norm2(masked_mha_output)
-        #print(f'masked_mha_output.device: {masked_mha_output.device}')
-        #print(f'masked_mha_output_norm.device: {masked_mha_output_norm.device}')
 
         mha_output, mha_weights = self.encoded_multihead_attn(
             masked_mha_output_norm, encoder_outputs, encoder_outputs
         )
         mha_output = masked_mha_output + self.dropout(mha_output)
         mha_output_norm = self.norm3(mha_output)
-        #print(f'mha_output.device: {mha_output.device}')
-        #print(f'mha_output_norm.device: {mha_output_norm.device}')
 
         feedforward_output = self.feedforward(mha_output_norm)
         feedforward_output = mha_output + self.dropout(feedforward_output)
-        #print(f'feedforward_output.device: {feedforward_output.device}')
 
         logits = self.linear(feedforward_output)
-        # input(f'logits.device: {logits.device}')
 
         return logits.squeeze(0)
 
@@ -432,14 +407,12 @@ class BSLDecoder(nn.Module):
         except Exception as e:
             print(e)
 
-import random
-
 class BSLTransformer():
     def __init__(self, embed_dim, vocab_size, tokenizer, holistic, num_heads=8, dropout=0.1, lr=0.01):
-        self.encoder = BSLEncoder(embed_dim, num_heads=num_heads, dropout=dropout, lr=lr)
-        self.decoder = BSLDecoder(embed_dim, num_heads=num_heads, vocab_size=vocab_size, dropout=dropout, lr=lr)
-        self.tokenizer = tokenizer
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.encoder = BSLEncoder(embed_dim, num_heads=num_heads, dropout=dropout, lr=lr).to(self.device)
+        self.decoder = BSLDecoder(embed_dim, num_heads=num_heads, vocab_size=vocab_size, dropout=dropout, lr=lr).to(self.device)
+        self.tokenizer = tokenizer
         self.holistic = holistic
 
     def translate_from_file(self, file_path, max_length=50, step=1):
@@ -469,52 +442,42 @@ class BSLTransformer():
             print("Error: No landmarks extracted from video.")
             return
         
-        input_tensor = torch.stack(input_sequence, dim=0).squeeze(1).to(self.device)  # Shape: (frames, 300)
-
-        encoder_outputs = self.encoder(input_tensor)
-        decoder_input = torch.tensor([self.tokenizer.token_to_id[self.tokenizer.start_token]], dtype=torch.long).to(self.device)
-        predicted_subtitle = [self.tokenizer.token_to_id[self.tokenizer.start_token]]
-
-        for _ in range(max_length):
-            decoder_output = self.decoder(decoder_input, encoder_outputs)[-1, :]
-            predicted = torch.argmax(decoder_output, dim=-1)
-
-            if predicted.item() == self.tokenizer.end_token_index:
-                break
-            predicted_subtitle.append(predicted.item())
-            decoder_input = torch.tensor(predicted_subtitle, dtype=torch.long).to(self.device)
-        # return self.tokenizer.detokenize_subtitles(predicted_subtitle)
-        k = list(self.tokenizer.id_to_token.keys())
-        t = [random.choice(k) for _ in range(10)]
-        print(f'predicted_tokens: {t}')
-        print(f'predicted_subtitle: {self.tokenizer.detokenize_subtitles(t)}')
-        return self.tokenizer.detokenize_subtitles(t)
+        caption, landmarks = self.predict(input_sequence)
+        return caption
     
-    def live_translation(self, video_inputs, captions, max_length=5):
-        input_sequence = []
+    def live_translation(self, landmarks, video_inputs, captions, max_length=5):
         for frame in video_inputs:
             results = self.holistic.process(frame)
             landmark_vector = handle_landmarks(results)
-            input_sequence.append(landmark_vector)
-        
-        input_tensor = torch.stack(input_sequence, dim=0).squeeze(1).to(self.device)  # Shape: (frames, 300)
+            landmarks.append(landmark_vector)
+
+        if not landmarks:
+            print("Warning: No valid landmarks extracted from frames.")
+            return captions, landmarks
+
+        return self.predict(landmarks)
+
+    def predict(self, landmarks, max_length=50):
+        input_tensor = torch.stack(landmarks, dim=1).to(self.device)
 
         encoder_outputs = self.encoder(input_tensor)
+        encoder_outputs = encoder_outputs.to(self.device)
 
-        predicted_subtitle = self.tokenizer.tokenize_subtitles(self.tokenizer.pad(captions))[:-1]
-        decoder_input = torch.tensor(predicted_subtitle, dtype=torch.long).to(self.device)
-
-        k = list(self.tokenizer.id_to_token.keys())
+        decoder_input = torch.tensor([self.tokenizer.token_to_id[self.tokenizer.start_token]], dtype=torch.long).unsqueeze(0).to(self.device)
+        predicted_subtitle = [self.tokenizer.token_to_id[self.tokenizer.start_token]]
+        
 
         for _ in range(max_length):
-            decoder_output = self.decoder(decoder_input, encoder_outputs)[-1, :]
-            #predicted = torch.argmax(decoder_output, dim=-1) # TODO: add certainty threshold
-            predicted = random.choice(k)
+            decoder_output = self.decoder(decoder_input, encoder_outputs)
 
-            if predicted == self.tokenizer.end_token_index:#.item() == self.tokenizer.end_token_index:
+            predicted = torch.argmax(decoder_output[-1], dim=-1) 
+            
+            predicted_subtitle.append(predicted.item())
+
+            if predicted.item() == self.tokenizer.end_token_index:
                 break
 
-            predicted_subtitle.append(predicted)#.item())
-            decoder_input = torch.tensor(predicted_subtitle, dtype=torch.long).to(self.device)
+            predicted = predicted.unsqueeze(0).unsqueeze(0)
+            decoder_input = torch.cat([decoder_input, predicted], dim=1)
 
-        return self.tokenizer.detokenize_subtitles(predicted_subtitle)
+        return self.tokenizer.detokenize_subtitles(predicted_subtitle), landmarks

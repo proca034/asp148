@@ -1,4 +1,5 @@
 import sys
+import time
 import cv2
 import os
 import mediapipe as mp
@@ -25,12 +26,21 @@ class LiveImageViewer(QWidget):
 
         self.cap = cv2.VideoCapture(0)
         
+        self.max_frame_rate = self.cap.get(cv2.CAP_PROP_FPS)
+        if self.max_frame_rate == 0:
+            self.max_frame_rate = 30
+
+        self.frame_rate = self.max_frame_rate
+        self.frame_interval = 1 / self.frame_rate
+        self.last_frame_time = time.time()
+
         if not self.cap.isOpened():
             print("Error: Camera not found!")
         else:
             print("Camera found!")
         self.live_captioning = False
         self.current_frames = []
+        self.landmarked_frames = []
         self.image_label = QLabel(self)
         self.video_width = 640
         self.video_height = 480
@@ -55,13 +65,14 @@ class LiveImageViewer(QWidget):
         self.clear_button.clicked.connect(self.clear_captions)
         self.clear_button.setFixedHeight(30)
 
-        self.frame_skip_label = QLabel("Frame skip:", self)
+        self.frame_skip_label = QLabel("Frame rate:", self)
         self.frame_skip_input = QSpinBox(self)
-        self.frame_skip_input.setMinimum(0)
-        self.frame_skip_input.setMaximum(5)
-        self.frame_skip_input.setValue(1)
+        self.frame_skip_input.setMinimum(10)
+        self.frame_skip_input.setMaximum(int(self.max_frame_rate))
+        self.frame_skip_input.setValue(int(self.frame_rate))
         self.frame_skip_input.setFixedHeight(30)
         self.frame_skip_input.setFixedWidth(100)
+        self.frame_skip_input.valueChanged.connect(self.update_frame_rate)
         self.frames_skipped = 0
 
 
@@ -99,9 +110,10 @@ class LiveImageViewer(QWidget):
 
         self.generated_captions = ""
 
-        self.frame_rate = self.cap.get(cv2.CAP_PROP_FPS)
-        if self.frame_rate == 0:
-            self.frame_rate = 30
+    def update_frame_rate(self):
+        self.frame_rate = self.frame_skip_input.value()
+        self.frame_interval = 1 / self.frame_rate
+        print(f"Updated frame rate: {self.frame_rate}, Frame interval: {self.frame_interval}")
 
     def clear_captions(self):
         self.text_field.setText("")
@@ -142,12 +154,6 @@ class LiveImageViewer(QWidget):
             error_msg.exec_()
 
     def process_incoming_image(self):
-        #TODO: change so it uses 'growing window' approach to process, rather than 'sliding window'
-        #once a window is processed, it's landmarks should be used in future iterations rather than
-        #reprocessing the same window
-        #TODO: catch no video by disabling all buttons
-        #TODO: modify so every n frame are extracted
-        #TODO: add landmark normalization to the model
         if self.cap is not None and self.cap.isOpened():
             ret, frame = self.cap.read()
             
@@ -155,12 +161,21 @@ class LiveImageViewer(QWidget):
                 frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
                 if self.live_captioning:
-                    self.current_frames.append(frame)
+                    current_time = time.time()
+                    elapsed_time = current_time - self.last_frame_time
+
+                    if elapsed_time < self.frame_interval:
+                        return
+                    self.last_frame_time = current_time
+
+                    self.current_frames.append(frame.copy())
                     if len(self.current_frames) >= self.frame_rate:
-                        self.generated_captions = self.translator.live_translation(self.current_frames, self.generated_captions)
+                        self.generated_captions, self.landmarked_frames = self.translator.live_translation(self.landmarked_frames, self.current_frames, self.generated_captions)
+                        
                         self.text_field.setText(self.generated_captions)
                         self.text_field.moveCursor(self.text_field.textCursor().End)
                         self.current_frames = []
+
 
                 frame = self.add_black_borders(frame)
                 height, width, channel = frame.shape
@@ -172,8 +187,6 @@ class LiveImageViewer(QWidget):
                 self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
     def add_black_borders(self, frame):
-        #TODO: consider top/bottom borders as well
-
         h, w, _ = frame.shape
         target_w, target_h = self.video_width, self.video_height
         
@@ -204,6 +217,17 @@ class LiveImageViewer(QWidget):
 
         self.cap = cv2.VideoCapture(0)
 
+        self.max_frame_rate = self.cap.get(cv2.CAP_PROP_FPS)
+        if self.max_frame_rate == 0:
+            self.max_frame_rate = 30
+
+        self.frame_rate = self.max_frame_rate
+        self.frame_interval = 1 / self.frame_rate
+        self.last_frame_time = time.time()
+
+        self.frame_skip_input.setMaximum(int(self.max_frame_rate))
+        self.frame_skip_input.setValue(int(self.frame_rate))
+
     def translate_from_file(self):
         self.live_captioning = False
         self.mode_toggle.setText("Caption live")
@@ -211,6 +235,7 @@ class LiveImageViewer(QWidget):
         self.mode_toggle.clicked.connect(self.translate_from_live)
         self.toggle_captioning(False)
         self.caption_toggle.setEnabled(False)
+        self.frame_skip_input.setEnabled(False)
 
         options = QFileDialog.Options()
         file, _ = QFileDialog.getOpenFileName(self, "Select File to Translate", "", "MP4 Files (*.mp4);;All Files (*)", options=options)
@@ -223,7 +248,7 @@ class LiveImageViewer(QWidget):
             self.timer.start(30)
 
     def load_vocab(self):
-        with open(os.path.join(os.getcwd(), "data\\subtitle_count_restricted.csv"), "r") as vocab_file:
+        with open(os.path.join(os.getcwd(), "D:\Backup data\subtitle_count.csv"), "r") as vocab_file:
             return {line.strip().split(",")[0] for line in vocab_file}
 
 app = QApplication(sys.argv)

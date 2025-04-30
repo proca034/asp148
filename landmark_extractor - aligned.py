@@ -83,7 +83,6 @@ with mp.solutions.holistic.Holistic(min_detection_confidence=0.5, min_tracking_c
             cap.release()
 
             landmarks_file = f'data/new_aligned_landmarks/{video_file.replace('.mp4', '.json')}'
-            # TODO: these should not rly by seperate, but for ease they are
             os.makedirs(os.path.dirname(landmarks_file), exist_ok=True)
             with open(landmarks_file, "w") as json_file:
                 json.dump(video_data, json_file, indent=4, default=lambda x: x.tolist() if hasattr(x, "tolist") else x)

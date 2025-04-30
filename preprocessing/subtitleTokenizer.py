@@ -17,15 +17,15 @@ class Tokenizer():
 
     def tokenize_subtitles(self, subtitles):
         '''Translates subtitles to tokens'''
-        # print([word for word in subtitles.lower().split(" ")])
-        # return [self.token_to_id.get(word) for word in subtitles.lower().split(" ")]
+        for word in subtitles.lower().split(" "):
+            if word not in self.vocab:
+                print(f"Word '{word}' not in vocab. Using unknown token.")
         return [self.token_to_id.get(word) if word in self.vocab else self.token_to_id[self.unkown_token] for word in subtitles.lower().split(" ")]
 
     def detokenize_subtitles(self, token_list):
         '''Translates tokens back to text'''
         token_list = list(map(lambda x : self.id_to_token.get(int(x)), token_list))
-        # token_list = list(map(self.id_to_token.get, token_list))
-        return " ".join([token for token in token_list])# if token not in [self.start_token, self.end_token]])
+        return " ".join([token for token in token_list if token not in [self.start_token, self.end_token]])
 
     def pad(self, text):
         '''Pads with start and end tokens'''

@@ -19,14 +19,14 @@ import matplotlib.pyplot as plt
 
 # from preprocessing.mov_file_converter import standardise_format
 # from video_pose_estimator import process_video
-import subtitle_frequency_extractor
+# import subtitle_frequency_extractor
 from preprocessing.language_normaliser import TextNormaliser
 from preprocessing.subtitleTokenizer import Tokenizer
 from BSLTranslator import BSLEncoder, BSLDecoder, StackedBSLEncoder, StackedBSLDecoder
-from trainer import train, SaLSA_train
+from trainer import train, SaLSA_train, batch_train
 
 vocab_size = 1000
-embed_dim = 512 # TODO: hyperparameter to be refined
+embed_dim = 512 
 
 def train_from_video():
     USL_corpus = "D:\\UCL corpus"
@@ -287,7 +287,7 @@ def train_from_merged_aligned_landmarks(lr, lower=False, stop_words=False, lemme
                         trained_subtitles += 1
 
             losses.append((sum(video_losses) / len(video_losses)).detach().cpu().item())
-            plot_training_loss(losses, f'data\\final_test_lr_{lr}.png')#pre_norm_salsa_new_mask_batch_training_loss.png')
+            plot_training_loss(losses, f'data\\final_test_lr_{lr}_{stop_words}_{lemmetize}.png')#pre_norm_salsa_new_mask_batch_training_loss.png')
             encoder.save_weights()
             decoder.save_weights()
 
@@ -303,7 +303,7 @@ def train_from_merged_aligned_landmarks(lr, lower=False, stop_words=False, lemme
     print(f'{failed_json_loads} files failed to load json data')
 
     file_paths = ['model/encoder_weights.pth', 'model/decoder_weights.pth']
-    target_dir = 'D:\\Backup weights\\' + datetime.now().strftime('%Y%m%d') + "_".join([str(lower), str(stop_words), str(lemmetize)]) + "_lr_" + str(lr)
+    target_dir = 'D:\\Backup weights\\' + datetime.now().strftime('%Y%m%d') + "_FINAL_BASE_".join([str(lower), str(stop_words), str(lemmetize)]) + "_lr_" + str(lr)
     os.makedirs(target_dir, exist_ok=True)
     for file_path in file_paths:
         file_name = os.path.basename(file_path)
@@ -472,129 +472,100 @@ def train_from_unfilled_landmarks():
     plt.ylabel("Loss")
     plt.show()
 
+def batch_train_from_merged_aligned_landmarks(lr, stop_words=False, lemmetize=False, batch_size=8):
+    # print(f'lower: {lower}, stop_words: {stop_words}, lemmetize: {lemmetize}')
+    # print(f'lr: {lr}')
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    # print(f'device: {device}')
 
-
-from layered_BSLTranslator import BSLLayeredEncoder, BSLLayeredDecoder
-
-def batch_train(lower, stop_words, lemmetize):
-    with open(os.path.join(os.getcwd(), "D:\\Backup data\\subtitle_count.csv"), "r") as vocab_file:#_restricted.csv"), "r") as vocab_file:
+    with open(os.path.join(os.getcwd(), "D:\\Backup data\\subtitle_count.csv"), "r") as vocab_file:
         vocabulary = [line.strip().split(",")[0] for line in vocab_file]
         tokenizer = Tokenizer(vocabulary)
-    
+
     normaliser = TextNormaliser()
-    encoder = BSLLayeredEncoder(embed_dim, num_heads=8, num_layers=6, dropout=0.1, lr=0.001)
-    decoder = BSLLayeredDecoder(embed_dim, num_heads=8, num_layers=6, vocab_size=len(vocabulary), dropout=0.1, lr=0.001)
+    encoder = BSLEncoder(embed_dim, num_heads=8, dropout=0.1, lr=lr, pad_token_index=tokenizer.pad_token_index).to(device)
+    decoder = BSLDecoder(embed_dim, num_heads=8, vocab_size=len(vocabulary), dropout=0.1, lr=lr).to(device)
 
-    encoder.train()
-    decoder.train()
+    with open("D:\\Backup data\\trained_files.csv", "r") as csv_file:
+        reader = csv.reader(csv_file)
+        trained_files = [row[0] for row in reader if len(row) > 0]
 
-    batch_size = 32
+    merged_aligned_timestamps = 'D:\\Backup data\\merged_aligned_timestamps_new'
+
     i = 0
     trained_subtitles = 0
     failed_json_loads = 0
     losses = []
 
-    merged_aligned_timestamps = 'D:\\Backup data\\merged_aligned_timestamps_new'
+    batch_subtitles = []
+    batch_landmarks = []
 
     for json_file_name in tqdm(os.listdir(merged_aligned_timestamps)):
         i += 1
         # if json_file_name in trained_files:
         #     continue
-        # print(f'Training on {json_file_name} ({i}/{len(training_files)})')
-        with open(merged_aligned_timestamps + '\\' + json_file_name) as json_file:
-            try:
-                subtitles = json.load(json_file)
-                video_losses = []
+        # try:
+        with open(os.path.join(merged_aligned_timestamps, json_file_name)) as json_file:
+            subtitles = json.load(json_file)
+            video_losses = []
 
-                landmarks = []
-                captions = []
+            if 'old_aligned_landmarks' in json_file_name:
+                items = subtitles.items()
+            else:
+                items = [(sub['subtitle'], list(map(torch.tensor, sub["landmarks"]))) for sub in subtitles]
 
-                for entry in subtitles:
-                    if "landmarks" in entry and "subtitle" in entry:
-                        landmarks.append(torch.tensor(entry["landmarks"], dtype=torch.float32))  # (seq_len, 300)                        
-                        caption = normaliser.normalise_text(entry["subtitle"], lower=False, stop_words=False, lemmetise=False)
-                        caption = tokenizer.pad(caption)
-                        captions.append(tokenizer.tokenize_subtitles(caption))
+            for sub, landmarks in items:
+                subtitle = normaliser.normalise_text(sub, lower=False, stop_words=stop_words, lemmetise=lemmetize)
+                if re.search(r"\[?\s*NOT[-\s]*SIGNED\s*\]?", subtitle):
+                    continue
 
-                max_landmark_len = max([landmark.size(0) for landmark in landmarks])
-                print(f'max_landmark_len: {max_landmark_len}')
-                padded_landmarks = [F.pad(landmark, (0, 0, 0, max_landmark_len - landmark.size(0))) for landmark in landmarks]
-                landmarks = torch.stack(padded_landmarks)
-                input(f'padded_landmarks.shape: {landmarks.shape}')
+                batch_subtitles.append(subtitle)
+                batch_landmarks.append(landmarks)
 
-                max_caption_len = max([len(caption) for caption in captions])
-                print(f'max_caption_len: {max_caption_len}')
-                padded_captions = [caption + [tokenizer.token_to_id[tokenizer.pad_token]] * (max_caption_len - len(caption)) for caption in captions]
-                padded_captions = torch.tensor(padded_captions)
-                input(f'padded_captions.shape: {padded_captions.shape}')
+                if len(batch_subtitles) == batch_size:
+                    loss, failed = batch_train(batch_subtitles, batch_landmarks, encoder, decoder, tokenizer, device)
+                    if not failed:
+                        video_losses.append(loss)
+                    batch_subtitles = []
+                    batch_landmarks = []
+                    trained_subtitles += batch_size
 
-                dataset = TensorDataset(landmarks, padded_captions)
-                dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
-
-                for batch_idx, (landmarks_batch, captions_batch) in enumerate(dataloader):
-                    encoder.zero_grad()
-                    decoder.zero_grad()
-
-                    # Create a padding mask for landmarks (where landmarks are padded to max length)
-                    src_key_padding_mask = (landmarks_batch.sum(dim=-1) == 0)  # Mask padding (assuming padded parts are zero)
-
-                    # Pass landmarks through encoder
-                    encoder_outputs = encoder(landmarks_batch, src_key_padding_mask)
-
-                    input(f'encoder_outputs.shape: {encoder_outputs.shape}')
-
-                    # Shift captions for teacher forcing
-                    tgt_input = captions_batch[:, :-1]  # Input for decoder
-                    tgt_output = captions_batch[:, 1:]  # Target output for decoder
-
-                    # Create padding mask for the captions
-                    tgt_key_padding_mask = (tgt_input == tokenizer.pad_token)
-
-                    # Pass through decoder
-                    logits = decoder(tgt_input, encoder_outputs, tgt_key_padding_mask=tgt_key_padding_mask)
-                    input(f'decoder_output.shape: {logits.shape}')
-
-                    # Calculate loss
-                    loss = decoder.criterion(logits.view(-1, logits.size(-1)), tgt_output.contiguous().view(-1))
-                    input(f'loss: {loss}')
+            # handle leftovers
+            if batch_subtitles:
+                loss, failed = batch_train(batch_subtitles, batch_landmarks, encoder, decoder, tokenizer, device)
+                if not failed:
                     video_losses.append(loss)
+                trained_subtitles += len(batch_subtitles)
+                batch_subtitles = []
+                batch_landmarks = []
 
-                    # Backpropagate and update weights
-                    loss.backward()
-                    encoder.optimiser.step()
-                    decoder.optimiser.step()
+            losses.append((sum(video_losses) / len(video_losses)).detach().cpu().item())
+            plot_training_loss(losses, f'data\\batch_model_lr_{lr}_stop_words_{stop_words}_lemmetize_{lemmetize}.png')
+            encoder.save_weights()
+            decoder.save_weights()
 
-                losses.append((sum(video_losses) / len(video_losses)).detach().cpu().item())
-                plot_training_loss(losses)
-                encoder.save_weights()
-                decoder.save_weights()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
-            except Exception as e:
-                print(f'Training error: {e}')
-                # print(f'subtitle: {normaliser.normalise_text(sub['subtitle'], lower=lower, stop_words=stop_words, lemmetise=lemmetize)}')
-                failed_json_loads += 1
-                continue
-        losses.append((sum(video_losses) / len(video_losses)).detach().cpu().item())
-        plot_training_loss(losses)
-        encoder.save_weights()
-        decoder.save_weights()
-
-
-        with open("D:\\Backup data\\trained_files.csv", mode='a', newline='') as csv_file:
-            writer = csv.writer(csv_file)
-            writer.writerow([json_file_name])
+            with open("D:\\Backup data\\trained_files.csv", mode='a', newline='') as csv_file:
+                writer = csv.writer(csv_file)
+                writer.writerow([json_file_name])
         # except Exception as e:
         #     print(e)
         #     failed_json_loads += 1
+
     print(f'{failed_json_loads} files failed to load json data')
 
     file_paths = ['model/encoder_weights.pth', 'model/decoder_weights.pth']
-    target_dir = 'D:\\Backup weights\\' + datetime.now().strftime('%Y%m%d') + "_".join([str(lower), str(stop_words), str(lemmetize)])
+    target_dir = 'D:\\Backup weights\\' + datetime.now().strftime('%Y%m%d') + "_".join([str(False), str(stop_words), str(lemmetize)]) + "_lr_" + str(lr)
     os.makedirs(target_dir, exist_ok=True)
     for file_path in file_paths:
         file_name = os.path.basename(file_path)
         destination = os.path.join(target_dir, file_name)
         shutil.move(file_path, destination)
+
+    return losses
+
 
 
 # train_from_video()
@@ -636,11 +607,33 @@ def tune_learning_rate(
 
 # best_lr = tune_learning_rate(
 #     base_lr=1e-4,
-#     train_fn=train_from_merged_aligned_landmarks,
+#     train_fn=batch_train_from_merged_aligned_landmarks,
 #     lr_range=(1e-5, 1e-3),
 #     steps=5
 # )
-train_from_merged_aligned_landmarks(lr=3.16e-04)
+# train_from_merged_aligned_landmarks(lr=3.16e-04)
+# batch_train_from_merged_aligned_landmarks(lr=1e-3, batch_size=8)
+
+combinations = [
+    # (True, True),
+    (True, False),
+    (False, True),
+    (False, False),
+]
+
+for stop_words, lemmetize in combinations:
+    train_from_merged_aligned_landmarks(
+        lr=3.16e-04,
+        stop_words=stop_words,
+        lemmetize=lemmetize
+    )
+    # batch_train_from_merged_aligned_landmarks(
+    #     lr=1e-3,
+    #     stop_words=stop_words,
+    #     lemmetize=lemmetize,
+    #     batch_size=8
+    # )
+
 # SaLSA_train_from_merged_aligned_landmarks()
 
 # combinations = itertools.product([False, True], repeat=3)
